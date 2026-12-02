@@ -6,9 +6,13 @@ one text around 9 AM Mountain:
 ```
 🟠 Flyers at Oilers 7pm
 Record: 4-10-5
-Watch: Travis Konecny (15 pts)
+ESPN: 🟢
 Next: Sat at Blue Jackets 5pm
 ```
+
+The `ESPN:` line is green when the game can be watched on ESPN from Utah and
+red when it can't: a national game on another network such as TNT, or a game
+against the Utah Mammoth, which ESPN blacks out locally.
 
 A `Special:` line appears for playoffs, preseason, outdoor or neutral-site
 games, and unusually early or late starts. On days both teams play, it is one

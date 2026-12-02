@@ -4,8 +4,8 @@
 Runs hourly (see .github/workflows/game-day.yml). For each day in the coming
 week that either team plays (Mountain time), it writes that day's message
 into schedule.json, keyed by date: opponent, puck drop in Mountain time,
-anything special about the game, the season record, one player to watch, and
-the next game coming up.
+anything special about the game, the season record, whether it is on ESPN,
+and the next game coming up.
 
 An iPhone Shortcut reads schedule.json at 9 AM and texts today's entry to the
 group chat. Days with no game have no entry, so nothing is sent.
@@ -29,7 +29,15 @@ from zoneinfo import ZoneInfo
 
 LOCAL_TZ = ZoneInfo("America/Denver")
 OUT_FILE = Path(__file__).resolve().parent / "schedule.json"
-WATCH_POOL = 5  # the player to watch rotates through this many top scorers
+
+# Where the texts are read. A game involving one of these teams is a local
+# game there, so ESPN's out-of-market stream blacks it out.
+HOME_MARKET = "Utah"
+LOCAL_TEAMS = {"UTA"}
+
+# US national TV partners, as the NHL schedule feed names them.
+ESPN_NETWORKS = {"ESPN", "ESPN+", "ESPN2", "ESPNU", "ESPNEWS", "ESPND", "ABC", "HULU", "DISNEY+"}
+NETWORK_NAMES = {"NHLN": "NHL Network", "HBO MAX": "HBO Max", "MAX": "HBO Max", "TRUTV": "truTV"}
 DAYS_AHEAD = 6  # messages are prepared this many days in advance
 
 TEAMS = {
@@ -77,29 +85,6 @@ def team_record(abbrev):
                 return None
             return f"{row['wins']}-{row['losses']}-{row['otLosses']}"
     return None
-
-
-def player_to_watch(abbrev, turn=0):
-    """One of the team's top scorers, e.g. 'Jason Robertson (21 pts)'.
-    `turn` picks whose turn it is, so the name changes from game to game."""
-    try:
-        skaters = fetch_json(f"{NHL_API}/club-stats/{abbrev}/now").get("skaters", [])
-    except RuntimeError:
-        return None
-    skaters = [s for s in skaters if s.get("points")]
-    if not skaters:
-        return None
-    skaters.sort(key=lambda s: (-s.get("points", 0), -s.get("goals", 0), s.get("playerId", 0)))
-    top = skaters[:WATCH_POOL]
-    pick = top[turn % len(top)]
-    name = f"{pick['firstName']['default']} {pick['lastName']['default']}"
-    return f"{name} ({pick['points']} pts)"
-
-
-def game_number(games, game):
-    """Where this game falls in the team's season, used to rotate the player."""
-    ordered = sorted((g for g in games if is_playable(g)), key=start_local)
-    return next((i for i, g in enumerate(ordered) if g["id"] == game["id"]), 0)
 
 
 # ------------------------------------------------------------ game helpers
@@ -160,6 +145,30 @@ def special_notes(game):
     return notes
 
 
+def espn_line(game):
+    """Whether the game can be watched on ESPN from HOME_MARKET.
+
+    - A national ESPN game (ESPN, ABC, ESPN+/Hulu) is on ESPN.
+    - A national game on another network (TNT, NHL Network) is not.
+    - Everything else is a regional broadcast, which ESPN streams out of
+      market, unless one of the teams is local to HOME_MARKET.
+    Returns None when the feed has no broadcast details yet.
+    """
+    broadcasts = game.get("tvBroadcasts") or []
+    if not broadcasts:
+        return None
+    national = [b.get("network", "").strip() for b in broadcasts
+                if b.get("countryCode") == "US" and b.get("market") == "N"]
+    if any(n.upper() in ESPN_NETWORKS for n in national):
+        return "ESPN: \U0001F7E2"
+    if national:
+        name = NETWORK_NAMES.get(national[0].upper(), national[0])
+        return f"ESPN: \U0001F534 on {name}"
+    if {game["homeTeam"]["abbrev"], game["awayTeam"]["abbrev"]} & LOCAL_TEAMS:
+        return f"ESPN: \U0001F534 {HOME_MARKET} blackout"
+    return "ESPN: \U0001F7E2"
+
+
 def next_game_line(games, abbrev, after):
     upcoming = [g for g in games if is_playable(g) and start_local(g).date() > after]
     if not upcoming:
@@ -184,9 +193,9 @@ def team_block(abbrev, game, games, today, header=None):
     record = team_record(abbrev)
     if record:
         lines.append(f"Record: {record}")
-    watch = player_to_watch(abbrev, game_number(games, game))
-    if watch:
-        lines.append(f"Watch: {watch}")
+    espn = espn_line(game)
+    if espn:
+        lines.append(espn)
     upcoming = next_game_line(games, abbrev, today)
     if upcoming:
         lines.append(upcoming)
@@ -203,10 +212,12 @@ def head_to_head_block(game, schedules, today):
         if "play each other" not in note:  # the header already says so
             lines.append(f"Special: {note}")
     for abbrev, team in TEAMS.items():
-        watch = player_to_watch(abbrev, game_number(schedules[abbrev], game))
-        bits = [b for b in (team_record(abbrev), watch) if b]
-        if bits:
-            lines.append(f"{team['name']}: " + ", watch ".join(bits))
+        record = team_record(abbrev)
+        if record:
+            lines.append(f"{team['name']}: {record}")
+    espn = espn_line(game)
+    if espn:
+        lines.append(espn)
     for abbrev, team in TEAMS.items():
         upcoming = next_game_line(schedules[abbrev], abbrev, today)
         if upcoming:
