@@ -6,6 +6,11 @@ on:
     # prepares the coming week's messages; the iPhone Shortcut picks up
     # today's at 9 AM.
     - cron: "17 * * * *"
+  # Also run right away when the script or this file changes, so edits go
+  # live without waiting for the next scheduled run.
+  push:
+    branches: [main]
+    paths: ["reminder.py", ".github/workflows/game-day.yml"]
   workflow_dispatch:
     inputs:
       mode:
